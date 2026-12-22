@@ -1,250 +1,81 @@
-import os
-from datetime import datetime
+"""Search views for the original CSV-backed, local development prototype."""
+
 import csv
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
 from django.shortcuts import render
-from django.views.decorators.csrf import csrf_exempt
+
+from .google import fetch_google_data
 from .reddit_post import fetch_reddit_data
 from .twitter_post import fetch_twitter_posts
-from .google import fetch_google_data
+
+logger = logging.getLogger(__name__)
+DATA_DIR = Path(__file__).resolve().parent
+
 
 def button(request):
-    # Clear all CSV files when page first loads
-    clear_csv_files()
-    return render(request, 'home.html')
+    # Loading the page must not erase another search's data or call providers.
+    return render(request, "home.html")
 
-@csrf_exempt
-def get_twitter_posts(request):
-    if request.method != 'POST':
-        return render(request, 'home.html')
 
-    twitter_data = []
-    twitter_topic = request.POST.get('tweets', 'stocks')  # Get search query from form
+def _read_results(source):
+    filename = {
+        "reddit": "reddit_python.csv",
+        "google": "google_search_results.csv",
+        "twitter": "tweets_data.csv",
+    }[source]
+    with (DATA_DIR / filename).open(encoding="utf-8", newline="") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+    if source == "google":
+        return [dict(title=row["title"], url=row["link"], date=row["date"]) for row in rows]
+    if source == "reddit":
+        return [dict(
+            title=row["title"], url=row["url"], subreddit=row["subreddit"],
+            score=row["score"],
+            date=datetime.fromtimestamp(float(row["created_utc"]), timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        ) for row in rows]
+    results = []
+    for row in rows:
+        timestamp = datetime.fromisoformat(row["Time Posted"].replace("Z", "+00:00"))
+        minutes_ago = max(0, int((datetime.now(timezone.utc) - timestamp).total_seconds() / 60))
+        results.append(dict(text=row["Tweet Text"], creator=row["Creator"], date=minutes_ago,
+                            likes=row["Likes"], url=row["Tweet Link"]))
+    return results
 
-    try:
-        # Fetch fresh Twitter data
-        fetch_twitter_posts(twitter_topic)
 
-        # Read the CSV file
-        csv_path = os.path.join(os.path.dirname(__file__), 'tweets_data.csv')
-        with open(csv_path, mode='r', encoding='utf-8') as csv_file:
-            csv_reader = csv.reader(csv_file)
-            headers = next(csv_reader)
+def _search(request, field, sources):
+    if request.method != "POST":
+        return button(request)
+    query = request.POST.get(field, "").strip()
+    if not query:
+        return render(request, "home.html", {"search_error": "Enter a topic to search."})
+    if len(query) > 200:
+        return render(request, "home.html", {"search_error": "Use a topic of 200 characters or fewer."})
 
-            text_idx = headers.index('Tweet Text')
-            creator_idx = headers.index('Creator')
-            date_idx = headers.index('Time Posted')
-            likes_idx = headers.index('Likes')
-            link_idx = headers.index("Tweet Link")
-
-            for row in csv_reader:
-                timestamp = datetime.strptime(row[date_idx], "%Y-%m-%dT%H:%M:%S.%fZ")
-                current_time = datetime.utcnow()
-                time_difference = current_time - timestamp
-                minutes_ago = int(time_difference.total_seconds() / 60)
-
-                data_dict = {
-                    'text': row[text_idx],
-                    'creator': row[creator_idx],
-                    'date': minutes_ago,
-                    'likes': row[likes_idx],
-                    'url': row[link_idx]
-                }
-                twitter_data.append(data_dict)
-
-        return render(request, 'home.html', {
-            'twitter': twitter_data,
-            'search_query': twitter_topic
-        })
-
-    except Exception as e:
-        print(f"Error reading Twitter data: {str(e)}")
-        return render(request, 'home.html', {
-            'twitter_error': "Error fetching Twitter data",
-            'search_query': twitter_topic
-        })
-
-@csrf_exempt
-def get_reddit_posts(request):
-    # Initialize data containers
-    google_data = []
-    twitter_data = []
-    search_query = request.POST.get('subreddit', 'stocks') if request.method == 'POST' else 'stocks'
-
-    # Fetch fresh Google data
-    if fetch_google_data(search_query):
+    fetchers = {"reddit": fetch_reddit_data, "google": fetch_google_data, "twitter": fetch_twitter_posts}
+    context = {"search_query": query, "searched_sources": sources}
+    for source in sources:
         try:
-            google_csv_path = os.path.join(os.path.dirname(__file__), 'google_search_results.csv')
-            if os.path.exists(google_csv_path) and os.path.getsize(google_csv_path) > 0:
-                with open(google_csv_path, mode='r', encoding='utf-8') as csv_file:
-                    csv_reader = csv.reader(csv_file)
-                    headers = next(csv_reader)
-                    
-                    title_idx = headers.index('title')
-                    url_idx = headers.index('link')
-                    date_idx = headers.index('date')
+            if not fetchers[source](query):
+                context[f"{source}_error"] = "Results unavailable. Check API access, credentials, and rate limits."
+                continue
+            context[source] = _read_results(source)
+        except (OSError, ValueError, KeyError, TypeError, csv.Error):
+            logger.warning("Could not read %s search results", source)
+            context[f"{source}_error"] = "Could not load search results. Try again."
+    return render(request, "home.html", context)
 
-                    for row in csv_reader:
-                        google_data.append({
-                            'title': row[title_idx],
-                            'url': row[url_idx],
-                            'date': row[date_idx]
-                        })
-        except Exception as e:
-            print(f"Error loading Google data: {str(e)}")
 
-    # Fetch fresh Twitter data
-    try:
-        fetch_twitter_posts(search_query)
-        csv_path = os.path.join(os.path.dirname(__file__), 'tweets_data.csv')
-        with open(csv_path, mode='r', encoding='utf-8') as csv_file:
-            csv_reader = csv.reader(csv_file)
-            headers = next(csv_reader)
+def get_reddit_posts(request):
+    """The original main search queries all three sources."""
+    return _search(request, "subreddit", ("reddit", "google", "twitter"))
 
-            text_idx = headers.index('Tweet Text')
-            creator_idx = headers.index('Creator')
-            date_idx = headers.index('Time Posted')
-            likes_idx = headers.index('Likes')
-            link_idx = headers.index("Tweet Link")
 
-            for row in csv_reader:
-                timestamp = datetime.strptime(row[date_idx], "%Y-%m-%dT%H:%M:%S.%fZ")
-                current_time = datetime.utcnow()
-                time_difference = current_time - timestamp
-                minutes_ago = int(time_difference.total_seconds() / 60)
+def get_twitter_posts(request):
+    return _search(request, "tweets", ("twitter",))
 
-                data_dict = {
-                    'text': row[text_idx],
-                    'creator': row[creator_idx],
-                    'date': minutes_ago,
-                    'likes': row[likes_idx],
-                    'url': row[link_idx]
-                }
-                twitter_data.append(data_dict)
-    except Exception as e:
-        print(f"Error reading Twitter data: {str(e)}")
 
-    if request.method != 'POST':
-        return render(request, 'home.html', {
-            'google': google_data,
-            'twitter': twitter_data
-        })
-
-    # Fetch Reddit data
-    data_list = []
-    if not fetch_reddit_data(search_query):
-        return render(request, 'home.html', {
-            'reddit_error': f"Error searching Reddit for '{search_query}'.",
-            'search_query': search_query,
-            'google': google_data,
-            'twitter': twitter_data
-        })
-
-    try:
-        csv_path = os.path.join(os.path.dirname(__file__), 'reddit_python.csv')
-        with open(csv_path, mode='r', encoding='utf-8') as csv_file:
-            csv_reader = csv.reader(csv_file)
-            headers = next(csv_reader)
-
-            title_idx = headers.index('title')
-            url_idx = headers.index('url')
-            date_idx = headers.index('created_utc')
-            subreddit_idx = headers.index('subreddit')
-            score_idx = headers.index('score')
-
-            for row in csv_reader:
-                created_date = datetime.fromtimestamp(float(row[date_idx])).strftime('%Y-%m-%d %H:%M:%S')
-                data_dict = {
-                    'title': row[title_idx],
-                    'url': row[url_idx],
-                    'date': created_date,
-                    'subreddit': row[subreddit_idx],
-                    'score': row[score_idx]
-                }
-                data_list.append(data_dict)
-
-        return render(request, 'home.html', {
-            'reddit': data_list,
-            'search_query': search_query,
-            'google': google_data,
-            'twitter': twitter_data
-        })
-
-    except Exception as e:
-        print(f"Error reading Reddit data: {str(e)}")
-        return render(request, 'home.html', {
-            'reddit_error': "Error reading Reddit data",
-            'search_query': search_query,
-            'google': google_data,
-            'twitter': twitter_data
-        })
-
-@csrf_exempt
 def get_google(request):
-    if request.method == 'POST':
-        query = request.POST.get('google_query', 'stock market news')
-
-        if not fetch_google_data(query):
-            return render(request, 'home.html', {
-                'google_error': "Error fetching Google data"
-            })
-
-    # Always try to load existing data (for both GET and POST)
-    try:
-        csv_path = os.path.join(os.path.dirname(__file__), 'google_search_results.csv')
-        data_list = []
-
-        if os.path.exists(csv_path) and os.path.getsize(csv_path) > 0:
-            with open(csv_path, mode='r', encoding='utf-8') as csv_file:
-                csv_reader = csv.reader(csv_file)
-                headers = next(csv_reader)
-
-                title_idx = headers.index('title')
-                url_idx = headers.index('link')
-                date_idx = headers.index('date')
-
-                for row in csv_reader:
-                    data_dict = {
-                        'title': row[title_idx],
-                        'url': row[url_idx],
-                        'date': row[date_idx]
-                    }
-                    data_list.append(data_dict)
-
-            return render(request, 'home.html', {
-                'google': data_list,
-                'google_query': query if request.method == 'POST' else None
-            })
-        else:
-            return render(request, 'home.html', {
-                'google_error': "No Google data available"
-            })
-
-    except Exception as e:
-        print(f"Error in get_google: {str(e)}")
-        return render(request, 'home.html', {
-            'google_error': "Error reading Google data"
-        })
-
-def clear_csv_files():
-    try:
-        # Clear Twitter CSV
-        csv_path = os.path.join(os.path.dirname(__file__), 'tweets_data.csv')
-        with open(csv_path, 'w', newline='', encoding='utf-8') as file:
-            writer = csv.writer(file)
-            writer.writerow(["Tweet Text", "Creator", "Time Posted", "Likes", "Tweet Link"])
-
-        # Clear Reddit CSV
-        with open('reddit_python.csv', 'w', newline='', encoding='utf-8') as file:
-            writer = csv.writer(file)
-            writer.writerow(['title', 'url', 'created_utc'])
-
-        # Clear Google CSV
-        csv_path = os.path.join(os.path.dirname(__file__), 'google_search_results.csv')
-        with open(csv_path, 'w', newline='', encoding='utf-8') as file:
-            writer = csv.writer(file)
-            writer.writerow(['title', 'link', 'date'])
-
-    except Exception as e:
-        print(f"Error in clear_csv_files: {str(e)}")
-
-
+    return _search(request, "google_query", ("google",))

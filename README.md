@@ -1,48 +1,102 @@
-# Finance News Aggregator
+# FinTech News Aggregator
 
-The **Finance News Aggregator** is a web application designed to collect and present the latest finance-related news articles from multiple sources. This tool allows users to stay updated with real-time information, offering a seamless and comprehensive way to track financial market trends, company updates, and economic news.
+A Django web application for exploring finance and technology topics across Reddit discussions, Google Search results, and X/Twitter posts. Enter a topic such as **AAPL**, **Bitcoin**, or **stock market news** to retrieve results from all three sources, grouped by platform with links to the original content.
 
-## Features
+[![Watch the project demo](https://img.youtube.com/vi/D14vTvsakPw/hqdefault.jpg)](https://youtu.be/D14vTvsakPw)
 
-- **Multi-Source Aggregation:** Consolidates news from multiple websites.
-- **Real-Time Updates:** Keeps users informed with the latest headlines.
-- **Search Functionality:** Allows users to search for specific topics or keywords.
-- **User-Friendly Interface:** Designed for intuitive navigation and readability.
-- **Responsive Design:** Optimized for both desktop and mobile devices.
+**[Watch the full demo on YouTube](https://youtu.be/D14vTvsakPw)** · The recording shows the original application; the current version cleans up setup and result rendering.
 
-## Technology Stack
+**Tech stack:** Python · Django · HTTPX · Requests · Pandas · HTML · CSS
 
-- **Frontend:** HTML, CSS, JavaScript
-- **Backend:** Python (Django Framework)
-- **Web Scraping:** BeautifulSoup (Python)
+## What it does
 
-## Installation and Setup
+- Sends one topic to three providers and displays each provider's results in a separate section.
+- Shows Reddit titles, subreddit names, scores, and timestamps; Google result titles and links; and X/Twitter post text, authors, age, and like counts.
+- Keeps available results visible when another provider fails or lacks credentials.
+- Provides a responsive, server-rendered interface with no JavaScript build step.
 
-1. **Clone the Repository:**
-   ```bash
-   git clone https://github.com/your-username/finance-news-aggregator.git
-   cd finance-news-aggregator
-   ```
+Google results come from **Custom Search**, not a dedicated Google News API. The displayed Google date is the retrieval date, not the article's publication date. Results are fetched when you submit a search; there is no live stream or background refresh.
 
-2. **Set Up a Virtual Environment:**
-   ```bash
-   python -m venv venv
-   source venv/bin/activate # On Windows, use venv\Scripts\activate
-   ```
+## Run locally
 
-3. **Install Dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+Use **Python 3.12**. Run the commands from the repository root, where `manage.py` lives.
 
-4. **Run the Server:**
-   ```bash
-   python manage.py runserver
-   ```
+```bash
+git clone https://github.com/Mehtab-Cheema26/FinTech-News-Aggregator.git
+cd FinTech-News-Aggregator
+python -m venv .venv
+```
 
-5. **Access the Application:**
-   Open your browser and go to `http://127.0.0.1:8000`.
+Activate the environment:
 
-## Demo
+| Windows PowerShell | macOS / Linux |
+| --- | --- |
+| `.\.venv\Scripts\Activate.ps1` | `source .venv/bin/activate` |
 
-Check out the application in action here: [Finance News Aggregator Demo](https://youtu.be/D14vTvsakPw)
+```bash
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py runserver
+```
+
+Open **http://127.0.0.1:8000/**. The homepage loads without credentials. Live searches require network access and provider availability; configure the optional credentials below before searching Google or X/Twitter.
+
+### API configuration
+
+Copy `.env.example` to **`.env` at the repository root**, beside `manage.py`:
+
+```bash
+# macOS / Linux
+cp .env.example .env
+```
+
+```powershell
+# Windows PowerShell
+Copy-Item .env.example .env
+```
+
+| Variable | Used for |
+| --- | --- |
+| `GOOGLE_API_KEY` | Google Custom Search JSON API key |
+| `GOOGLE_SEARCH_ENGINE_ID` | Google Programmable Search Engine identifier |
+| `TWITTER_BEARER_TOKEN` | X/Twitter API bearer token with recent-search access |
+
+Reddit uses its public search JSON endpoint without a key. Access can be blocked or rate limited. Google and X/Twitter access depends on your account, permissions, quotas, and current API availability; having a token alone does not guarantee results. Missing credentials produce a message for that provider while the other providers can still return results. Keep `.env` private; it is ignored by Git.
+
+## How it works
+
+```text
+Search form → Django view → provider requests → local CSV results → Django template
+```
+
+The main form posts to `/searched` and queries all three providers sequentially. The existing `/google` and `/twitter` routes also remain available for individual-source POST requests. Provider modules write fresh CSV files; the view reads those files only after a successful fetch. Initial page loads do not call providers or erase cached files.
+
+```text
+manage.py                 Django entry point
+buttonpython/
+  settings.py             Environment loading and Django configuration
+  urls.py                 Homepage and search routes
+  views.py                Query validation and result rendering
+  google.py               Google Custom Search integration
+  reddit_post.py          Reddit search and pagination
+  twitter_post.py         X/Twitter recent-search integration
+templates/home.html       Search interface and provider result sections
+tests/test_search.py      Mocked provider and request tests
+requirements.txt          Pinned dependencies
+.env.example              Configuration template; no API credentials
+```
+
+## Validation and limitations
+
+```bash
+python manage.py check
+python manage.py test tests
+```
+
+Tests cover combined search, partial failures, missing credentials, empty results, input validation, CSRF protection, and result escaping. External requests are mocked, so tests need no API keys and make no paid API calls. GitHub Actions runs the same checks on pushes and pull requests.
+
+This is a **local development prototype**. Searches run synchronously and use shared CSV files; concurrent users can overwrite one another's results. A deployed service would need request-isolated storage, background fetching, rate limiting, and production configuration. Development defaults enable Django debug mode; configure the secret key, hosts, HTTPS, and server before deployment. Live provider responses are not guaranteed by the mocked tests.
+
+## Repository consolidation
+
+This is the maintained repository for the project. It combines the original `FinTech-News-Aggregator` demo with the cleaner Django layout from `Finance-news-full-site`. Both development histories are retained. Duplicate project packages, generated datasets, bytecode, and the old database have been removed from the current tree; runtime files are ignored.

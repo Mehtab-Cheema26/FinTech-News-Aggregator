@@ -35,7 +35,7 @@ def fetch_reddit_data(search_query="stocks"): # subreddit="stocks"
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
             }
 
-            response = httpx.get(url, params=params, headers=headers)
+            response = httpx.get(url, params=params, headers=headers, timeout=10.0)
             # if response.status_code == 404:
             #     print(f"Subreddit '{subreddit}' not found")
             #     return False
@@ -47,10 +47,13 @@ def fetch_reddit_data(search_query="stocks"): # subreddit="stocks"
             dataset.extend([rec['data'] for rec in json_data['data']['children']])
 
             after_post_id = json_data['data']['after']
+            if not after_post_id:
+                break
             time.sleep(0.5)
 
         # Select only needed columns before saving to CSV
-        df = pd.DataFrame(dataset)
+        columns = ['title', 'url', 'created_utc', 'subreddit', 'score', 'num_comments']
+        df = pd.DataFrame(dataset, columns=columns)
         df = df[['title', 'url', 'created_utc', 'subreddit', 'score', 'num_comments']]  # Only keep required columns
         df.to_csv(csv_path, index=False)
         return True
@@ -62,8 +65,3 @@ def fetch_reddit_data(search_query="stocks"): # subreddit="stocks"
 
 if __name__ == "__main__":
     fetch_reddit_data()
-
-
-
-
-
