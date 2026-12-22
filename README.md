@@ -2,9 +2,11 @@
 
 A Django web application for exploring finance and technology topics across Reddit discussions, Google Search results, and X/Twitter posts. Enter a topic such as **AAPL**, **Bitcoin**, or **stock market news** to retrieve results from all three sources, grouped by platform with links to the original content.
 
-[![Watch the project demo](https://img.youtube.com/vi/D14vTvsakPw/hqdefault.jpg)](https://youtu.be/D14vTvsakPw)
+[![FinTech demo: searching tech stocks and viewing article results](assets/fintech-demo.gif)](https://youtu.be/D14vTvsakPw)
 
-**[Watch the full demo on YouTube](https://youtu.be/D14vTvsakPw)** · The recording shows the original application; the current version cleans up setup and result rendering.
+<sub>[Watch the full demo on YouTube](https://youtu.be/D14vTvsakPw)</sub>
+
+*Preview: searching tech stocks and viewing article results in the original interface. Browser tabs, address bar, and profile controls are cropped out. The current version cleans up setup and result rendering.*
 
 **Tech stack:** Python · Django · HTTPX · Requests · Pandas · HTML · CSS
 
